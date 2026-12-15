@@ -33,6 +33,7 @@ import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.telephony.TelephonyManager;
 import android.util.Log;
@@ -268,6 +269,10 @@ public class LunarisIdleManager {
             Log.d(TAG, "Sleep-Mode trigger enabled but Sleep Mode is off — skipping");
             return;
         }
+        if (mAppConfigCache.isEmpty()) {
+            Log.d(TAG, "No apps configured — skipping");
+            return;
+        }
         if (mIsRunning) {
             Log.d(TAG, "Already running — ignoring duplicate start");
             return;
@@ -356,6 +361,9 @@ public class LunarisIdleManager {
         if (mDestroyed) return;
         mAppConfigCache = new HashMap<>(configs);
         persistAppConfigs(configs);
+        if (mIsRunning && mAppConfigCache.isEmpty()) {
+            haltManager();
+        }
     }
 
     public void addOrUpdateApp(@NonNull AppConfig config) {
@@ -474,8 +482,8 @@ public class LunarisIdleManager {
                 mContext, PI_SCAN_REQUEST,
                 new Intent(ACTION_SCAN),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        long triggerAt = System.currentTimeMillis() + Math.max(delayMs, MIN_DELAY_MS);
-        mAlarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+        long triggerAt = SystemClock.elapsedRealtime() + Math.max(delayMs, MIN_DELAY_MS);
+        mAlarmManager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
         Log.d(TAG, "Scan alarm set in " + TimeUnit.MILLISECONDS.toMinutes(delayMs) + " min");
     }
 
@@ -494,8 +502,8 @@ public class LunarisIdleManager {
                 mContext, PI_HALT_REQUEST,
                 new Intent(ACTION_HALT),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        long triggerAt = System.currentTimeMillis() + Math.max(delayMs, MIN_DELAY_MS);
-        mAlarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+        long triggerAt = SystemClock.elapsedRealtime() + Math.max(delayMs, MIN_DELAY_MS);
+        mAlarmManager.set(AlarmManager.ELAPSED_REALTIME, triggerAt, pi);
     }
 
     private void cancelHaltAlarm() {
@@ -537,6 +545,11 @@ public class LunarisIdleManager {
 
     private void onScanAlarmFired() {
         if (!mIsRunning || mDestroyed) return;
+        if (mAppConfigCache.isEmpty()) {
+            Log.d(TAG, "No apps configured — halting");
+            haltManager();
+            return;
+        }
         long now = System.currentTimeMillis();
         long previous = mLastScanStartMs.get();
         if ((now - previous) < SCAN_DEBOUNCE_MS) {
@@ -905,6 +918,9 @@ public class LunarisIdleManager {
             public void onChange(boolean selfChange, @Nullable Uri uri) {
                 Log.d(TAG, "Settings changed — refreshing config");
                 loadConfigFromSettings();
+                if (mIsRunning && (!mEnabled || mAppConfigCache.isEmpty())) {
+                    haltManager();
+                }
                 Uri sleepModeUri = Settings.Secure.getUriFor(
                         Settings.Secure.SLEEP_MODE_ENABLED);
                 if (sleepModeUri != null && sleepModeUri.equals(uri)) {
