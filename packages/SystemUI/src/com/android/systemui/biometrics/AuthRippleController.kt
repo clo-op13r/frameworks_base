@@ -201,6 +201,7 @@ constructor(
     }
 
     private fun showDwellRipple() {
+        if (!isRippleEnabled) return
         updateSensorLocation()
         fingerprintSensorLocation?.let {
             mView.setFingerprintSensorLocation(it, udfpsRadius)
@@ -285,6 +286,7 @@ constructor(
     private val udfpsControllerCallback =
         object : UdfpsController.Callback {
             override fun onFingerDown() {
+                if (!isRippleEnabled) return
                 // only show dwell ripple for device entry, and for screen-off presses
                 if (keyguardUpdateMonitor.isFingerprintDetectionRunning &&
                         (udfpsController?.isAnimationEnabled() == false ||
