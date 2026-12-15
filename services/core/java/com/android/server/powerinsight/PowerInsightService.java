@@ -448,15 +448,11 @@ public class PowerInsightService extends IPowerInsightService.Stub {
         int chargeCounter = readIntFromFile(mBatteryBasePath + "/charge_counter");
         if (chargeCounter == 0) chargeCounter = readIntFromFile(mBatteryBasePath + "/charge_now");
         if (chargeCounter == 0) chargeCounter = readIntFromFile("/sys/class/power_supply/bms/charge_counter");
-        
-        int capacityFull = readIntFromFile(mBatteryBasePath + "/capacity_full");
-        if (capacityFull == 0) capacityFull = readIntFromFile("/sys/class/power_supply/bms/capacity_full");
 
         // Handle both mAh and uAh (some kernels use uAh)
         if (chargeFull > 20000) chargeFull /= 1000;
         if (chargeDesign > 20000) chargeDesign /= 1000;
         if (chargeCounter > 20000) chargeCounter /= 1000;
-        if (capacityFull > 20000) capacityFull /= 1000;
 
         if (chargeDesign > 0) {
             stats.totalCapacity = chargeDesign;
@@ -465,7 +461,7 @@ public class PowerInsightService extends IPowerInsightService.Stub {
             float cycleHealth = Math.max(0, 100f - ((stats.cycleCount / 800f) * 20f));
             stats.healthPercent = (stats.capacityHealth * 0.7f) + (cycleHealth * 0.3f);
         } else {
-            stats.totalCapacity = capacityFull;
+            stats.totalCapacity = readLegacyCapacityFullMah();
             stats.currentCapacity = chargeCounter;
             if (stats.totalCapacity > 0 && stats.currentCapacity > 0) {
                 stats.capacityHealth = (float) stats.currentCapacity * 100f / stats.totalCapacity;
@@ -1010,12 +1006,18 @@ public class PowerInsightService extends IPowerInsightService.Stub {
         if (chargeDesign > 20000) chargeDesign /= 1000;
         if (chargeDesign > 0) return chargeDesign;
 
-        int capacityFull = readIntFromFile(mBatteryBasePath + "/capacity_full");
-        if (capacityFull == 0) capacityFull = readIntFromFile("/sys/class/power_supply/bms/capacity_full");
-        if (capacityFull > 20000) capacityFull /= 1000;
-        if (capacityFull > 0) return capacityFull;
+        int capacityFull = readLegacyCapacityFullMah();
+        return capacityFull > 0 ? capacityFull : 5000;
+    }
 
-        return 5000;
+    private int readLegacyCapacityFullMah() {
+        String batteryPath = mBatteryBasePath + "/capacity_full";
+        String bmsPath = "/sys/class/power_supply/bms/capacity_full";
+        int capacityFull = new File(batteryPath).exists() ? readIntFromFile(batteryPath) : 0;
+        if (capacityFull <= 0 && new File(bmsPath).exists()) {
+            capacityFull = readIntFromFile(bmsPath);
+        }
+        return capacityFull > 20000 ? capacityFull / 1000 : capacityFull;
     }
 
     private int getBatteryLevelInternal() {
