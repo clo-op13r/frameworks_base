@@ -124,6 +124,8 @@ class AxPlatformObservers @Inject constructor(
     private var lastMediaArtist: String? = null
     private var lastMediaPackage: String? = null
     private var lastMobileDataEnabled: Boolean? = null
+    private var accessPointCallbackRegistered = false
+    private var isDozing = false
 
     private val wifiStateFlow = MutableSharedFlow<Bundle>(
         replay = 0, extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST
@@ -178,10 +180,12 @@ class AxPlatformObservers @Inject constructor(
         nextAlarmController.addCallback(nextAlarmCallback)
         configurationController.addCallback(configurationListener)
         statusBarStateController.addCallback(dozeCallback)
+        isDozing = statusBarStateController.isDozing
         keyguardStateController.addCallback(keyguardCallback)
-        accessPointController.addAccessPointCallback(accessPointCallback)
         securityController.addCallback(vpnCallback)
         castController.addCallback(castCallback)
+        stateManager.onClientPresenceChanged = { updateAccessPointCallback() }
+        updateAccessPointCallback()
     }
 
     private fun registerSettingsObservers() {
@@ -384,6 +388,19 @@ class AxPlatformObservers @Inject constructor(
                     }
                 )
             }
+        }
+    }
+
+    private fun updateAccessPointCallback() {
+        mainExecutor.execute {
+            val shouldRegister = stateManager.hasActiveClients() && !isDozing
+            if (shouldRegister == accessPointCallbackRegistered) return@execute
+            if (shouldRegister) {
+                accessPointController.addAccessPointCallback(accessPointCallback)
+            } else {
+                accessPointController.removeAccessPointCallback(accessPointCallback)
+            }
+            accessPointCallbackRegistered = shouldRegister
         }
     }
 
@@ -682,7 +699,11 @@ class AxPlatformObservers @Inject constructor(
 
     private val dozeCallback = object : StatusBarStateController.StateListener {
         override fun onStateChanged(newState: Int) = exportKeyguardInfo()
-        override fun onDozingChanged(isDozing: Boolean) = exportDozeInfo()
+        override fun onDozingChanged(isDozing: Boolean) {
+            this@AxPlatformObservers.isDozing = isDozing
+            updateAccessPointCallback()
+            exportDozeInfo()
+        }
         override fun onPulsingChanged(pulsing: Boolean) = exportDozeInfo()
         override fun onDozeAmountChanged(linear: Float, eased: Float) = exportDozeInfo()
     }

@@ -31,6 +31,7 @@ import com.android.systemui.util.settings.GlobalSettings
 import com.android.systemui.util.settings.SecureSettings
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 
 @SysUISingleton
@@ -45,7 +46,16 @@ class AxPlatformStateManager @Inject constructor(
         fun getSecondaryLabel(feature: String, state: Bundle): String?
     }
 
-    private val callbacks = RemoteCallbackList<IAxPlatformCallback>()
+    private val clientCount = AtomicInteger(0)
+    var onClientPresenceChanged: ((Boolean) -> Unit)? = null
+
+    private val callbacks = object : RemoteCallbackList<IAxPlatformCallback>() {
+        override fun onCallbackDied(callback: IAxPlatformCallback?) {
+            if (clientCount.updateAndGet { if (it > 0) it - 1 else 0 } == 0) {
+                notifyClientPresenceChanged(false)
+            }
+        }
+    }
     private val stateCache = ConcurrentHashMap<String, Bundle>()
 
     var labelProvider: LabelProvider? = null
@@ -58,8 +68,20 @@ class AxPlatformStateManager @Inject constructor(
         stateCache.forEach { (key, bundle) -> result.putBundle(key, bundle) }
     }
 
+    fun hasActiveClients(): Boolean = clientCount.get() > 0
+
+    private fun notifyClientPresenceChanged(hasClients: Boolean) {
+        mainExecutor.execute {
+            onClientPresenceChanged?.invoke(hasClients)
+        }
+    }
+
     fun registerCallback(callback: IAxPlatformCallback) {
-        callbacks.register(callback)
+        if (callbacks.register(callback)) {
+            if (clientCount.incrementAndGet() == 1) {
+                notifyClientPresenceChanged(true)
+            }
+        }
         stateCache.forEach { (key, bundle) ->
             try {
                 callback.onStateChanged(key, bundle)
@@ -70,7 +92,11 @@ class AxPlatformStateManager @Inject constructor(
     }
 
     fun unregisterCallback(callback: IAxPlatformCallback) {
-        callbacks.unregister(callback)
+        if (callbacks.unregister(callback)) {
+            if (clientCount.updateAndGet { if (it > 0) it - 1 else 0 } == 0) {
+                notifyClientPresenceChanged(false)
+            }
+        }
     }
 
     fun broadcastState(key: String, state: Bundle) {
